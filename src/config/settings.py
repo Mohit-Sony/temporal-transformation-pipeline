@@ -4,6 +4,7 @@ Configuration Layer
 All environment-specific settings.
 """
 
+from typing import Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,11 +19,33 @@ class Settings(BaseSettings):
     temporal_namespace: str = "default"
     temporal_task_queue: str = "ingestion-queue"
     
+    # PostgreSQL Configuration
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    postgres_user: str = "postgres"
+    postgres_password: str = "postgres"
+    postgres_database: str = "entity_ingestion"
+
+    @property
+    def postgres_url(self) -> str:
+        """Build PostgreSQL connection URL"""
+        return (
+            f"postgresql://{self.postgres_user}:{self.postgres_password}"
+            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_database}"
+        )
+
     # Neo4j Configuration
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_user: str = "neo4j"
     neo4j_password: str = "password123"
     neo4j_database: str = "neo4j"
+
+    # Qdrant Configuration
+    qdrant_host: str = "localhost"
+    qdrant_port: int = 6333
+    qdrant_api_key: Optional[str] = None
+    qdrant_collection_name: str = "wikipedia_entities"
+    qdrant_vector_size: int = 1536  # OpenAI embedding dimension
     
     # Storage Configuration
     storage_type: str = "local"  # or "s3" or "minio"

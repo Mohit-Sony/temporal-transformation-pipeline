@@ -18,6 +18,7 @@ from temporalio.client import Client
 
 from src.config.settings import settings
 from src.workflows.ingestion_workflow import FullIngestionWorkflow
+from src.workflows.entity_ingestion_workflow import EntityIngestionWorkflow
 from src.domain.models import IngestionResult
 
 console = Console()
@@ -247,8 +248,123 @@ def sample():
     This event occurred during the Cold War space race between the United States
     and the Soviet Union.
     """
-    
+
     asyncio.run(_run_ingestion(sample_text.strip(), "sample_apollo11", True))
+
+
+@cli.command()
+@click.option(
+    '--file',
+    '-f',
+    required=True,
+    type=click.Path(exists=True),
+    help='Path to Wikipedia entity JSON file'
+)
+@click.option(
+    '--wait/--no-wait',
+    default=True,
+    help='Wait for workflow to complete'
+)
+def ingest_entity(file: str, wait: bool):
+    """
+    Ingest Wikipedia entity from JSON file (Step 1 only).
+
+    This command parses the Wikipedia entity JSON and stores it in PostgreSQL.
+
+    Example:
+        python cli/trigger.py ingest-entity -f wikipedia_data/human/Q42666530.json
+    """
+    asyncio.run(_run_entity_ingestion(file, wait))
+
+
+async def _run_entity_ingestion(file_path: str, wait: bool):
+    """Execute the entity ingestion workflow"""
+
+    console.print(f"📄 Loading Wikipedia entity from: {file_path}")
+
+    # Extract QID from filename or path
+    file_name = Path(file_path).stem  # e.g., "Q42666530"
+
+    console.print(f"🆔 Entity: {file_name}")
+
+    # Connect to Temporal
+    with console.status("[bold green]Connecting to Temporal..."):
+        client = await Client.connect(
+            f"{settings.temporal_host}:{settings.temporal_port}",
+            namespace=settings.temporal_namespace,
+        )
+
+    console.print("✅ Connected to Temporal")
+
+    # Start workflow
+    workflow_id = f"entity_ingestion_{file_name}_{uuid4().hex[:8]}"
+
+    console.print(f"🚀 Starting entity ingestion workflow: {workflow_id}")
+
+    handle = await client.start_workflow(
+        EntityIngestionWorkflow.run,
+        args=[file_path],
+        id=workflow_id,
+        task_queue=settings.temporal_task_queue,
+    )
+
+    console.print(Panel(
+        f"Workflow started!\n\n"
+        f"Workflow ID: {workflow_id}\n"
+        f"Temporal UI: http://{settings.temporal_host}:8233/namespaces/{settings.temporal_namespace}/workflows/{workflow_id}",
+        title="✅ Workflow Started",
+        border_style="green"
+    ))
+
+    if wait:
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            console=console,
+        ) as progress:
+            task = progress.add_task("Processing entity (Step 1: Parse & Store)...", total=None)
+
+            try:
+                result = await handle.result()
+                progress.remove_task(task)
+
+                # Display results
+                _display_entity_results(result)
+
+            except Exception as e:
+                progress.remove_task(task)
+                console.print(f"[bold red]❌ Workflow failed: {e}")
+    else:
+        console.print("\n💡 Use --wait to wait for completion")
+
+
+def _display_entity_results(result: dict):
+    """Display entity ingestion results"""
+
+    status_emoji = {
+        "STEP_1_COMPLETED": "✅",
+        "FAILED": "❌",
+    }
+
+    emoji = status_emoji.get(result["status"], "❓")
+
+    stats = f"""
+Status: {emoji} {result['status']}
+Entity ID: {result.get('entity_id', 'N/A')}
+Wikidata QID: {result.get('qid', 'N/A')}
+Title: {result.get('title', 'N/A')}
+Type: {result.get('entity_type', 'N/A')}
+Steps Completed: {', '.join(result.get('steps_completed', []))}
+"""
+
+    if result.get('errors'):
+        stats += f"\nErrors:\n  • " + "\n  • ".join(result['errors'])
+
+    console.print(Panel(
+        stats.strip(),
+        title=f"📊 Entity Ingestion Results (Step 1)",
+        border_style="green" if result['status'] == "STEP_1_COMPLETED" else "red"
+    ))
 
 
 if __name__ == "__main__":

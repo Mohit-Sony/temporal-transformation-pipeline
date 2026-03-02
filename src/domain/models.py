@@ -134,3 +134,60 @@ class IngestionResult(BaseModel):
     started_at: datetime
     completed_at: Optional[datetime] = None
     workflow_id: str
+
+
+# ============================================================================
+# Entity Ingestion Models (for Wikipedia entities)
+# ============================================================================
+
+class WikipediaLink(BaseModel):
+    """Wikipedia internal link"""
+    title: str
+    pageid: int
+    ns: int
+    short_desc: Optional[str] = Field(None, alias="shortDesc")
+    link: str
+    type: Optional[str] = None
+    qid: Optional[str] = None
+    redirect_title: Optional[str] = Field(None, alias="redirectTitle")
+
+
+class WikipediaContent(BaseModel):
+    """Wikipedia content section"""
+    extract: str  # Full article text
+    summary: str  # Short summary
+    description: Optional[str] = None
+    page_id: int
+    namespace: int
+
+
+class ParsedEntity(BaseModel):
+    """
+    Parsed Wikipedia entity from JSON file.
+    Represents the raw structure after JSON parsing.
+    """
+    title: str
+    qid: str
+    type: str
+    content: WikipediaContent
+    links: Dict[str, Any] = Field(default_factory=dict)
+    infobox: Optional[Dict[str, Any]] = None
+    structured_key_data: Optional[Dict[str, Any]] = None
+    structured_key_data_extracted: Optional[Dict[str, Any]] = None
+    metadata: Optional[Dict[str, Any]] = None
+    categories: Optional[List[str]] = None
+    images: Optional[List[Dict[str, Any]]] = None
+    tables: Optional[List[Dict[str, Any]]] = None
+    references: Optional[List[Dict[str, Any]]] = None
+    chunks: Optional[List[Dict[str, Any]]] = None
+    extraction_metadata: Optional[Dict[str, Any]] = None
+    wikitext: Optional[str] = None
+    rev_id: Optional[int] = Field(None, alias="revId")
+
+    # Internal links parsed
+    @property
+    def internal_links(self) -> List[WikipediaLink]:
+        """Extract internal links"""
+        if not self.links or "internal_links" not in self.links:
+            return []
+        return [WikipediaLink(**link) for link in self.links.get("internal_links", [])]

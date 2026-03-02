@@ -14,6 +14,7 @@ from src.config.settings import settings
 # Import workflows
 from src.workflows.ingestion_workflow import FullIngestionWorkflow
 from src.workflows.extraction_workflow import ExtractionWorkflow
+from src.workflows.entity_ingestion_workflow import EntityIngestionWorkflow
 
 # Import activities
 from src.activities.ingestion import (
@@ -28,6 +29,9 @@ from src.activities.extraction import (
 from src.activities.persistence import (
     persist_to_graph,
     generate_embeddings
+)
+from src.activities.entity_ingestion import (
+    parse_wikipedia_entity
 )
 
 # Configure logging
@@ -59,6 +63,7 @@ async def main():
         workflows=[
             FullIngestionWorkflow,
             ExtractionWorkflow,
+            EntityIngestionWorkflow,
         ],
         activities=[
             # Ingestion activities
@@ -71,6 +76,8 @@ async def main():
             # Persistence activities
             persist_to_graph,
             generate_embeddings,
+            # Entity ingestion activities
+            parse_wikipedia_entity,
         ],
         max_concurrent_activities=settings.worker_max_concurrent_activities,
         max_concurrent_workflow_tasks=settings.worker_max_concurrent_workflows,
