@@ -40,7 +40,7 @@ class RawEntity(Base):
     links_data = Column(JSON, comment="Links data (internal, external)")
     infobox_data = Column(JSON, comment="Infobox structured data")
     structured_key_data = Column(JSON, comment="Wikidata property values")
-    metadata = Column(JSON, comment="Additional metadata")
+    additional_metadata = Column(JSON, comment="Additional metadata")
     categories = Column(JSON, comment="Wikipedia categories")
 
     # Processing metadata

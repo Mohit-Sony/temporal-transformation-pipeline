@@ -173,12 +173,12 @@ class ParsedEntity(BaseModel):
     links: Dict[str, Any] = Field(default_factory=dict)
     infobox: Optional[Dict[str, Any]] = None
     structured_key_data: Optional[Dict[str, Any]] = None
-    structured_key_data_extracted: Optional[Dict[str, Any]] = None
+    structured_key_data_extracted: Optional[Any] = None  # Can be bool or dict
     metadata: Optional[Dict[str, Any]] = None
     categories: Optional[List[str]] = None
     images: Optional[List[Dict[str, Any]]] = None
     tables: Optional[List[Dict[str, Any]]] = None
-    references: Optional[List[Dict[str, Any]]] = None
+    references: Optional[List[Any]] = None  # Can be list of strings or dicts
     chunks: Optional[List[Dict[str, Any]]] = None
     extraction_metadata: Optional[Dict[str, Any]] = None
     wikitext: Optional[str] = None

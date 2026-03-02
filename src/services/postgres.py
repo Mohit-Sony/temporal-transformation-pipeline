@@ -121,7 +121,7 @@ class PostgresService:
             db_entity.links_data = parsed_entity.links
             db_entity.infobox_data = parsed_entity.infobox
             db_entity.structured_key_data = parsed_entity.structured_key_data
-            db_entity.metadata = parsed_entity.metadata
+            db_entity.additional_metadata = parsed_entity.metadata
             db_entity.categories = parsed_entity.categories
 
             if not existing:

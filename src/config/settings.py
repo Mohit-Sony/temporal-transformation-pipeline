@@ -21,10 +21,10 @@ class Settings(BaseSettings):
     
     # PostgreSQL Configuration
     postgres_host: str = "localhost"
-    postgres_port: int = 5432
-    postgres_user: str = "postgres"
-    postgres_password: str = "postgres"
-    postgres_database: str = "entity_ingestion"
+    postgres_port: int = 5433
+    postgres_user: str = "appuser"
+    postgres_password: str = "appdb123"
+    postgres_database: str = "appdb"
 
     @property
     def postgres_url(self) -> str:
@@ -91,7 +91,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
-        case_sensitive=False
+        case_sensitive=False,
+        extra="ignore"
     )
 
 
