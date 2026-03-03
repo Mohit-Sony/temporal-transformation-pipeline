@@ -12,6 +12,7 @@ import logging
 
 from src.config.settings import settings
 from src.database.postgres.models import Base, RawEntity
+from src.database.postgres.person_model import Person
 from src.domain.models import ParsedEntity
 
 logger = logging.getLogger(__name__)
@@ -197,6 +198,56 @@ class PostgresService:
         finally:
             session.close()
 
+    def save_person_data(self, person_data: dict) -> Person:
+        """
+        Save person-specific data to persons table.
+        Idempotent operation (UPSERT).
+
+        Args:
+            person_data: Dictionary with person fields (entity_id is required)
+
+        Returns:
+            Person ORM object
+        """
+        session = self.get_session()
+        try:
+            entity_id = person_data.get("entity_id")
+            if not entity_id:
+                raise ValueError("entity_id is required in person_data")
+
+            # Check if person record already exists
+            existing = (
+                session.query(Person).filter(Person.entity_id == entity_id).first()
+            )
+
+            if existing:
+                # Update existing person
+                logger.info(f"Updating existing person: {entity_id}")
+                for key, value in person_data.items():
+                    if hasattr(existing, key) and key != "entity_id":
+                        setattr(existing, key, value)
+                db_person = existing
+            else:
+                # Create new person
+                logger.info(f"Creating new person: {entity_id}")
+                db_person = Person(**person_data)
+                session.add(db_person)
+
+            session.commit()
+            session.refresh(db_person)
+
+            logger.info(
+                f"Saved person data for {entity_id} to PostgreSQL persons table"
+            )
+            return db_person
+
+        except SQLAlchemyError as e:
+            session.rollback()
+            logger.error(f"Error saving person data for {entity_id}: {e}")
+            raise
+        finally:
+            session.close()
+
     def clear_database(self):
         """
         ⚠️ DANGEROUS: Delete all data.
@@ -204,6 +255,7 @@ class PostgresService:
         """
         session = self.get_session()
         try:
+            session.query(Person).delete()
             session.query(RawEntity).delete()
             session.commit()
             logger.warning("All entities deleted from PostgreSQL!")

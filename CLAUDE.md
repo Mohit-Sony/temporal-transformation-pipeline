@@ -195,6 +195,197 @@ When `STORAGE_TYPE=google_drive` in `.env`:
 - First run generates `token.json` (requires browser authentication)
 - Configure folder IDs: `GDRIVE_INPUT_FOLDER_ID` and `GDRIVE_OUTPUT_FOLDER_ID`
 
+## Database Schema Standards
+
+### PostgreSQL Entity Model Structure
+
+The database uses a **multi-level hierarchical entity model** with progressive specialization:
+
+#### Level 1: RawEntity (`raw_entities` table)
+- **Base table for ALL entities**
+- Contains: id (PK), qid (Wikidata QID), title, entity_type, raw JSON data
+- Single source of truth for entity metadata
+- All entities start here regardless of specialization depth
+
+#### Level 2: Primary Type Tables (`persons`, `locations`, `events`, etc.)
+- **First level of specialization**
+- Extend RawEntity with broad category-specific fields
+- Primary key is `entity_id` which is FK to `raw_entities.id`
+- Examples:
+  - `persons` - biographical data (birth/death, gender, religion, era)
+  - `locations` - geographic data (coordinates, type, parent location)
+  - `events` - temporal data (start/end dates, type, participants)
+
+#### Level 3+: Sub-specialization Tables (optional, as needed)
+- **Further specialization of Level 2 entities**
+- Add role/occupation-specific fields
+- Primary key is FK to the Level 2 table (not RawEntity)
+- Examples:
+  - `rulers` extends `persons` → adds reign period, dynasty, territory
+  - `writers` extends `persons` → adds literary period, genres, works
+  - `warriors` extends `persons` → adds military rank, battles, allegiances
+  - `scholars` extends `persons` → adds field of study, institutions, contributions
+
+#### Hierarchy Examples:
+
+```
+RawEntity (Q1234) → Person → Ruler
+  ├─ raw_entities.id = "entity_123"
+  ├─ persons.entity_id = "entity_123" (FK to raw_entities.id)
+  └─ rulers.person_id = "entity_123" (FK to persons.entity_id)
+
+RawEntity (Q5678) → Person → Writer
+  ├─ raw_entities.id = "entity_456"
+  ├─ persons.entity_id = "entity_456" (FK to raw_entities.id)
+  └─ writers.person_id = "entity_456" (FK to persons.entity_id)
+
+RawEntity (Q9999) → Person (no further specialization)
+  ├─ raw_entities.id = "entity_789"
+  └─ persons.entity_id = "entity_789" (FK to raw_entities.id)
+```
+
+#### Key Principles:
+- **Every entity must have a RawEntity record** (Level 1 is mandatory)
+- **Level 2+ are optional** based on available data and entity complexity
+- **Each level adds more specific fields** without duplicating parent data
+- **Deeper levels are used only when significant additional data exists**
+- **Query flexibility**: Join only the levels you need
+
+### Foreign Key Reference Strategy
+
+**IMPORTANT: Always use PostgreSQL primary keys for internal references, not Wikidata QIDs**
+
+#### Rules:
+1. **Same-type references at same level** (e.g., Person → Person):
+   - Use `entity_id` FK to the specialized table at that level
+   - Example: `father_id` → `persons.entity_id` (not `father_qid` → `raw_entities.qid`)
+   - Benefit: Type safety, better query performance, proper CASCADE behavior
+
+2. **References to parent level** (e.g., Ruler → Person):
+   - Use FK to immediate parent table's primary key
+   - Example in `rulers` table: `person_id` → `persons.entity_id`
+   - Never skip levels (rulers should NOT directly FK to raw_entities)
+
+3. **Cross-type references** (e.g., Person → Location):
+   - Reference the **appropriate level** of the target entity
+   - **If target table exists**: Use `entity_id` FK to specialized table
+   - **If target table doesn't exist yet**: Store QID temporarily, add TODO comment
+   - Example: `born_location_qid` (temporary) → convert to `born_location_id` FK later
+
+4. **Cross-hierarchy references** (e.g., Event → Ruler):
+   - Reference the **most specific level** that makes sense
+   - Example: Battle event references `warriors.person_id` (not just `persons.entity_id`)
+   - Use appropriate level based on semantic meaning of the relationship
+
+5. **External/cross-database references**:
+   - Store Wikidata QID when referencing external systems (Neo4j, Qdrant, APIs)
+   - Example: `neo4j_node_id`, `qdrant_collection` in RawEntity
+
+#### Naming Conventions:
+- PostgreSQL FK fields: `{relation}_id` (e.g., `father_id`, `location_id`)
+- Wikidata QID fields: `{relation}_qid` (e.g., `born_location_qid` when temporary)
+- Never mix: If field ends with `_id`, it MUST be a PostgreSQL FK
+
+#### Example Pattern:
+```python
+# CORRECT: Father is a Person, use entity_id FK
+father_id = Column(
+    String(100),
+    ForeignKey("persons.entity_id", ondelete="SET NULL"),
+    comment="Entity ID of father (self-reference to persons table)"
+)
+
+# CORRECT: Location table doesn't exist yet, use QID temporarily
+born_location_qid = Column(
+    VARCHAR(20),
+    comment="QID of birth location (will be FK when locations table exists)"
+)
+# TODO: Convert to born_location_id FK when locations table is created
+
+# WRONG: Don't use QID for same-type references
+father_qid = Column(VARCHAR(20))  # ❌ Should use father_id FK instead
+```
+
+### Multi-Level Insert Pattern
+
+#### Two-Level Insert (most common):
+```python
+# Level 1: Insert into raw_entities
+raw_entity = RawEntity(
+    id="generated_id",
+    qid="Q12345",
+    entity_type="PERSON",
+    ...
+)
+session.add(raw_entity)
+
+# Level 2: Insert into specialized table
+person = Person(
+    entity_id="generated_id",  # Same as raw_entity.id
+    person_type="SCHOLAR",
+    father_id="other_person_entity_id",  # FK reference
+    ...
+)
+session.add(person)
+session.commit()
+```
+
+#### Three-Level Insert (sub-specialization):
+```python
+# Level 1: Insert into raw_entities
+raw_entity = RawEntity(
+    id="generated_id",
+    qid="Q67890",
+    entity_type="PERSON",
+    ...
+)
+session.add(raw_entity)
+
+# Level 2: Insert into persons table
+person = Person(
+    entity_id="generated_id",  # FK to raw_entities.id
+    person_type="RULER",
+    gender="MALE",
+    ...
+)
+session.add(person)
+
+# Level 3: Insert into sub-specialized table (rulers)
+ruler = Ruler(
+    person_id="generated_id",  # FK to persons.entity_id
+    dynasty="MUGHAL",
+    reign_start=date(1556, 2, 14),
+    reign_end=date(1605, 10, 27),
+    territory_controlled="NORTHERN_INDIA",
+    ...
+)
+session.add(ruler)
+session.commit()
+```
+
+#### Query Patterns:
+```python
+# Query Level 2 only (get all persons)
+persons = session.query(Person).all()
+
+# Query Level 3 with Level 2 data (get ruler with person details)
+ruler_with_person = (
+    session.query(Ruler)
+    .join(Person, Ruler.person_id == Person.entity_id)
+    .filter(Ruler.dynasty == "MUGHAL")
+    .first()
+)
+
+# Query all levels (get complete entity data)
+full_data = (
+    session.query(RawEntity, Person, Ruler)
+    .join(Person, RawEntity.id == Person.entity_id)
+    .join(Ruler, Person.entity_id == Ruler.person_id)
+    .filter(RawEntity.qid == "Q67890")
+    .first()
+)
+```
+
 ## Troubleshooting
 
 - **Worker won't start**: Check Temporal server is running (`make start-infra`)

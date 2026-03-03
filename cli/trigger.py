@@ -19,6 +19,7 @@ from temporalio.client import Client
 from src.config.settings import settings
 from src.workflows.ingestion_workflow import FullIngestionWorkflow
 from src.workflows.entity_ingestion_workflow import EntityIngestionWorkflow
+from src.workflows.human_data_ingestion_workflow import HumanDataIngestionWorkflow
 from src.domain.models import IngestionResult
 
 console = Console()
@@ -364,6 +365,126 @@ Steps Completed: {', '.join(result.get('steps_completed', []))}
         stats.strip(),
         title=f"📊 Entity Ingestion Results (Step 1)",
         border_style="green" if result['status'] == "STEP_1_COMPLETED" else "red"
+    ))
+
+
+@cli.command()
+@click.option(
+    '--file',
+    '-d',
+    required=True,
+    type=click.Path(exists=True),
+    help='Path to Wikipedia person entity JSON file'
+)
+@click.option(
+    '--wait/--no-wait',
+    default=True,
+    help='Wait for workflow to complete'
+)
+def human(file: str, wait: bool):
+    """
+    Ingest human/person entity from Wikipedia JSON file.
+
+    This command processes person entities through:
+    - Step 1: Parse JSON and save to raw_entities table
+    - Step 2: Extract person-specific data and save to persons table
+
+    Example:
+        python cli/trigger.py human -d wikipedia_data/human/Q62567020.json
+    """
+    asyncio.run(_run_human_ingestion(file, wait))
+
+
+async def _run_human_ingestion(file_path: str, wait: bool):
+    """Execute the human data ingestion workflow"""
+
+    console.print(f"👤 Loading human entity from: {file_path}")
+
+    # Extract QID from filename or path
+    file_name = Path(file_path).stem  # e.g., "Q62567020"
+
+    console.print(f"🆔 Entity: {file_name}")
+
+    # Connect to Temporal
+    with console.status("[bold green]Connecting to Temporal..."):
+        client = await Client.connect(
+            f"{settings.temporal_host}:{settings.temporal_port}",
+            namespace=settings.temporal_namespace,
+        )
+
+    console.print("✅ Connected to Temporal")
+
+    # Start workflow
+    workflow_id = f"human_ingestion_{file_name}_{uuid4().hex[:8]}"
+
+    console.print(f"🚀 Starting human data ingestion workflow: {workflow_id}")
+
+    handle = await client.start_workflow(
+        HumanDataIngestionWorkflow.run,
+        args=[file_path],
+        id=workflow_id,
+        task_queue=settings.temporal_task_queue,
+    )
+
+    console.print(Panel(
+        f"Workflow started!\n\n"
+        f"Workflow ID: {workflow_id}\n"
+        f"Temporal UI: http://{settings.temporal_host}:8233/namespaces/{settings.temporal_namespace}/workflows/{workflow_id}",
+        title="✅ Workflow Started",
+        border_style="green"
+    ))
+
+    if wait:
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            console=console,
+        ) as progress:
+            task = progress.add_task("Processing person entity (Steps 1-2)...", total=None)
+
+            try:
+                result = await handle.result()
+                progress.remove_task(task)
+
+                # Display results
+                _display_human_results(result)
+
+            except Exception as e:
+                progress.remove_task(task)
+                console.print(f"[bold red]❌ Workflow failed: {e}")
+    else:
+        console.print("\n💡 Use --wait to wait for completion")
+
+
+def _display_human_results(result: dict):
+    """Display human data ingestion results"""
+
+    status_emoji = {
+        "PERSON_DATA_EXTRACTED": "✅",
+        "FAILED": "❌",
+    }
+
+    emoji = status_emoji.get(result["status"], "❓")
+
+    stats = f"""
+Status: {emoji} {result['status']}
+Entity ID: {result.get('entity_id', 'N/A')}
+Wikidata QID: {result.get('qid', 'N/A')}
+Name: {result.get('title', 'N/A')}
+Type: {result.get('entity_type', 'N/A')}
+Person Type: {result.get('person_type', 'N/A')}
+Gender: {result.get('gender', 'N/A')}
+Era: {result.get('era', 'N/A')}
+Steps Completed: {', '.join(result.get('steps_completed', []))}
+"""
+
+    if result.get('errors'):
+        stats += f"\nErrors:\n  • " + "\n  • ".join(result['errors'])
+
+    console.print(Panel(
+        stats.strip(),
+        title=f"📊 Human Data Ingestion Results",
+        border_style="green" if result['status'] == "PERSON_DATA_EXTRACTED" else "red"
     ))
 
 
